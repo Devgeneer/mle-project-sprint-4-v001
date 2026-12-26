@@ -2,54 +2,65 @@
 
 ## Склонируйте репозиторий
 
-Склонируйте репозиторий проекта:
+Склонируйте репозиторий проекта и перейдите в его каталог:
 
 ```
-git clone https://github.com/yandex-praktikum/mle-project-sprint-4-v001.git
+git clone <ссылка-на-репозиторий>
+cd mle-project-sprint-4-v001
 ```
 
 ## Активируйте виртуальное окружение
 
-Используйте то же самое виртуальное окружение, что и созданное для работы с уроками. Если его не существует, то его следует создать.
-
-Создать новое виртуальное окружение можно командой:
+Создайте виртуальное окружение:
 
 ```
 python3 -m venv env_recsys_start
 ```
 
-После его инициализации следующей командой
+Активируйте его:
 
 ```
 . env_recsys_start/bin/activate
 ```
 
-установите в него необходимые Python-пакеты следующей командой
+Установите зависимости:
 
 ```
 pip install -r requirements.txt
 ```
 
-### Скачайте файлы с данными
+## Скачайте файлы с данными
 
-Для начала работы понадобится три файла с данными:
+Для работы нужны три файла. Скачайте их в директорию `data/`:
+
 - [tracks.parquet](https://storage.yandexcloud.net/mle-data/ym/tracks.parquet)
 - [catalog_names.parquet](https://storage.yandexcloud.net/mle-data/ym/catalog_names.parquet)
 - [interactions.parquet](https://storage.yandexcloud.net/mle-data/ym/interactions.parquet)
- 
-Скачайте их в директорию локального репозитория. Для удобства вы можете воспользоваться командой wget:
 
 ```
-wget https://storage.yandexcloud.net/mle-data/ym/tracks.parquet
-
-wget https://storage.yandexcloud.net/mle-data/ym/catalog_names.parquet
-
-wget https://storage.yandexcloud.net/mle-data/ym/interactions.parquet
+mkdir -p data
+wget -O data/tracks.parquet https://storage.yandexcloud.net/mle-data/ym/tracks.parquet
+wget -O data/catalog_names.parquet https://storage.yandexcloud.net/mle-data/ym/catalog_names.parquet
+wget -O data/interactions.parquet https://storage.yandexcloud.net/mle-data/ym/interactions.parquet
 ```
+
+## Настройте переменные S3
+
+Скопируйте `.env_example` в `.env` и заполните свои ключи:
+
+```
+cp .env_example .env
+```
+
+Ноутбук и сервисы читают `.env` сами. Для терминала переменные можно загрузить так:
+
+```
+source ./load_s3_env.sh
+```
+
+Если локальных файлов рекомендаций нет, сервисы скачают их из S3 по пути `recsys/recommendations/`.
 
 ## Запустите Jupyter Lab
-
-Запустите Jupyter Lab в командной строке
 
 ```
 jupyter lab --ip=0.0.0.0 --no-browser
@@ -57,16 +68,72 @@ jupyter lab --ip=0.0.0.0 --no-browser
 
 # Расчёт рекомендаций
 
-Код для выполнения первой части проекта находится в файле `recommendations.ipynb`. Изначально, это шаблон. Используйте его для выполнения первой части проекта.
+Расчет выполняется в `recommendations.ipynb`. Откройте ноутбук и выполните ячейки сверху вниз.
+
+Результат части 1:
+
+- `items.parquet` и `events.parquet` сохраняются в `data/` и выгружаются в S3 по пути `recsys/data/`;
+- рекомендации `top_popular.parquet`, `personal_als.parquet`, `similar.parquet` и `recommendations.parquet` сохраняются в `data/recommendations/` и выгружаются в S3 по пути `recsys/recommendations/`.
 
 # Сервис рекомендаций
 
-Код сервиса рекомендаций находится в файле `recommendations_service.py`.
+Сервис не обучает модели заново, он читает уже посчитанные файлы из `data/recommendations/`
+(`top_popular.parquet`, `recommendations.parquet`, `similar.parquet`). Если локального файла нет,
+тот же ключ скачивается из S3 (`recsys/recommendations/`) по данным из `.env`
 
-<*укажите здесь необходимые шаги для запуска сервиса рекомендаций*>
+Нужны три процесса, скрипты лежат в `services/`. Запускайте их из корня репозитория в разных терминалах:
+
+```
+uvicorn --app-dir services events_service:app --port 8020
+uvicorn --app-dir services features_service:app --port 8010
+uvicorn --app-dir services recommendations_service:app --port 8000
+```
+
+Порты:
+
+- `8000` - сервис рекомендаций
+- `8010` - похожие треки
+- `8020` - онлайн-события.
+
+Назначение сервисов:
+
+- `services/events_service.py` хранит последние онлайн-события пользователя в памяти
+- `services/features_service.py` отдает похожие треки из `similar.parquet`
+- `services/recommendations_service.py` собирает офлайн, онлайн и смешанную выдачу
+- `services/recsys_store.py` загружает parquet локально или из S3
+
+Перед запросами запустите все три процесса. Для `POST /recommendations` нужны `events_service` и `features_service`.
+
+Основные запросы:
+
+```
+POST http://127.0.0.1:8000/recommendations_offline?user_id=0&k=100
+POST http://127.0.0.1:8000/recommendations_online?user_id=0&k=100
+POST http://127.0.0.1:8000/recommendations?user_id=0&k=100
+POST http://127.0.0.1:8020/put?user_id=0&item_id=53404
+POST http://127.0.0.1:8020/get?user_id=0&k=3
+POST http://127.0.0.1:8010/similar_items?item_id=53404&k=10
+```
+
+Три типа выдачи `POST /recommendations`:
+
+- нет персональных рекомендаций - `top_popular`;
+- есть история, нет онлайн-событий - персональные рекомендации из `recommendations.parquet`;
+- есть последние события - онлайн и офлайн чередуются: онлайн на нечётных позициях, офлайн на чётных; дубликаты удаляются, список обрезается до `k`.
 
 # Инструкции для тестирования сервиса
 
-Код для тестирования сервиса находится в файле `test_service.py`.
+Код для тестирования сервиса находится в файле `services/test_service.py`.
+Сначала запустите три сервиса, затем из корня репозитория выполните:
 
-<*укажите здесь необходимые шаги для тестирования сервиса рекомендаций*>
+```
+python services/test_service.py
+```
+
+Скрипт проверяет:
+
+- холодный пользователь `999999999` получает `top_popular`;
+- пользователь `0` получает офлайн-рекомендации из `recommendations.parquet`;
+- после трёх онлайн-событий `/recommendations` смешивает онлайн и офлайн.
+
+Сам сервис для пользователя с историей и без онлайн-событий отдаёт персональные рекомендации.
