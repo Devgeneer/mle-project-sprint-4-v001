@@ -5,7 +5,7 @@
 Склонируйте репозиторий проекта и перейдите в его каталог:
 
 ```
-git clone <ссылка-на-репозиторий>
+git clone https://github.com/Devgeneer/mle-project-sprint-4-v001.git
 cd mle-project-sprint-4-v001
 ```
 
@@ -81,12 +81,12 @@ jupyter lab --ip=0.0.0.0 --no-browser
 (`top_popular.parquet`, `recommendations.parquet`, `similar.parquet`). Если локального файла нет,
 тот же ключ скачивается из S3 (`recsys/recommendations/`) по данным из `.env`
 
-Нужны три процесса, скрипты лежат в `services/`. Запускайте их из корня репозитория в разных терминалах:
+Нужны три процесса. Запускайте их из корня репозитория в разных терминалах:
 
 ```
-uvicorn --app-dir services events_service:app --port 8020
-uvicorn --app-dir services features_service:app --port 8010
-uvicorn --app-dir services recommendations_service:app --port 8000
+uvicorn services.events_service:app --port 8020
+uvicorn services.features_service:app --port 8010
+uvicorn recommendations_service:app --port 8000
 ```
 
 Порты:
@@ -99,7 +99,7 @@ uvicorn --app-dir services recommendations_service:app --port 8000
 
 - `services/events_service.py` хранит последние онлайн-события пользователя в памяти
 - `services/features_service.py` отдает похожие треки из `similar.parquet`
-- `services/recommendations_service.py` собирает офлайн, онлайн и смешанную выдачу
+- `recommendations_service.py` собирает офлайн, онлайн и смешанную выдачу
 - `services/recsys_store.py` загружает parquet локально или из S3
 
 Перед запросами запустите все три процесса. Для `POST /recommendations` нужны `events_service` и `features_service`.
@@ -123,17 +123,17 @@ POST http://127.0.0.1:8010/similar_items?item_id=53404&k=10
 
 # Инструкции для тестирования сервиса
 
-Код для тестирования сервиса находится в файле `services/test_service.py`.
+Код для тестирования сервиса находится в файле `test_service.py`.
 Сначала запустите три сервиса, затем из корня репозитория выполните:
 
 ```
-python services/test_service.py
+python test_service.py
 ```
 
-Скрипт проверяет:
+Скрипт проверяет три сценария:
 
-- холодный пользователь `999999999` получает `top_popular`;
-- пользователь `0` получает офлайн-рекомендации из `recommendations.parquet`;
-- после трёх онлайн-событий `/recommendations` смешивает онлайн и офлайн.
+- пользователь без персональных рекомендаций (`999999999`) получает `top_popular`;
+- пользователь с персональными рекомендациями, но без онлайн-истории получает персональный top-k из `recommendations.parquet` через `POST /recommendations`;
+- после трёх онлайн-событий `POST /recommendations` смешивает онлайн и офлайн: первая позиция берётся из онлайн-рекомендаций, дубликатов нет, длина не больше `k`.
 
-Сам сервис для пользователя с историей и без онлайн-событий отдаёт персональные рекомендации.
+Вывод теста сохраняется в `test_service.log`.
